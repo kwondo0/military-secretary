@@ -9,6 +9,7 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleHelp,
   Clock3,
@@ -71,6 +72,12 @@ function todayString() {
 
 function dateFromString(value: string) {
   return new Date(`${value}T00:00:00`);
+}
+
+function dateKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
+    date.getDate(),
+  ).padStart(2, "0")}`;
 }
 
 function formatDate(value: string, options?: Intl.DateTimeFormatOptions) {
@@ -281,6 +288,7 @@ export default function MilitarySecretary() {
   const { data, notice, storageIssue } = snapshot;
   const [section, setSection] = useState<Section>("dashboard");
   const [modal, setModal] = useState<Modal>(null);
+  const [scheduleDate, setScheduleDate] = useState(todayString());
   const [authMode, setAuthMode] = useState<"checking" | "local" | "database" | "login" | "setup">("checking");
   const [authError, setAuthError] = useState("");
 
@@ -437,6 +445,11 @@ export default function MilitarySecretary() {
     saveData({ ...data, diary: data.diary.filter((entry) => entry.id !== id) });
   };
 
+  const openSchedule = (date = todayString()) => {
+    setScheduleDate(date);
+    setModal("schedule");
+  };
+
   const saveProfile = (profile: Profile) => saveData({ ...data, profile });
 
   const resetData = () => {
@@ -581,7 +594,7 @@ export default function MilitarySecretary() {
                 schedules={upcomingSchedules}
                 records={currentMonthRecords}
                 onNavigate={setSection}
-                onAdd={setModal}
+                onAdd={(type) => type === "schedule" ? openSchedule() : setModal(type)}
                 onToggle={toggleSchedule}
                 onSetService={() => setModal("service")}
               />
@@ -589,7 +602,7 @@ export default function MilitarySecretary() {
             {section === "schedule" ? (
               <SchedulePage
                 schedules={data.schedules}
-                onAdd={() => setModal("schedule")}
+                onAdd={openSchedule}
                 onToggle={toggleSchedule}
                 onDelete={deleteSchedule}
               />
@@ -617,6 +630,7 @@ export default function MilitarySecretary() {
       {modal ? (
         <EntryModal
           type={modal}
+          initialDate={modal === "schedule" ? scheduleDate : undefined}
           profile={data.profile}
           onClose={() => setModal(null)}
           onSchedule={addSchedule}
@@ -858,46 +872,146 @@ function SchedulePage({
   onDelete,
 }: {
   schedules: ScheduleItem[];
-  onAdd: () => void;
+  onAdd: (date: string) => void;
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
 }) {
+  const [displayedMonth, setDisplayedMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [selectedDate, setSelectedDate] = useState(todayString());
   const [filter, setFilter] = useState<"all" | "todo" | "done">("all");
-  const filtered = schedules
-    .filter((item) => filter === "all" ? true : filter === "done" ? item.kind === "task" && item.done : item.kind === "task" && !item.done)
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const calendarDays = useMemo(() => {
+    const firstOfMonth = new Date(displayedMonth.getFullYear(), displayedMonth.getMonth(), 1);
+    const firstDay = new Date(firstOfMonth);
+    firstDay.setDate(firstDay.getDate() - firstOfMonth.getDay());
+    return Array.from({ length: 42 }, (_, index) => {
+      const date = new Date(firstDay);
+      date.setDate(firstDay.getDate() + index);
+      return date;
+    });
+  }, [displayedMonth]);
+  const schedulesByDate = useMemo(
+    () => schedules.reduce<Map<string, ScheduleItem[]>>((byDate, item) => {
+      const items = byDate.get(item.date) ?? [];
+      items.push(item);
+      byDate.set(item.date, items);
+      return byDate;
+    }, new Map()),
+    [schedules],
+  );
+  const selectedDateSchedules = (schedulesByDate.get(selectedDate) ?? [])
+    .filter((item) =>
+      filter === "all" ? true : filter === "done" ? item.kind === "task" && item.done : item.kind === "task" && !item.done,
+    )
+    .sort((a, b) => a.title.localeCompare(b.title));
   const openCount = schedules.filter((item) => item.kind === "task" && !item.done).length;
+  const monthLabel = new Intl.DateTimeFormat("ko-KR", { year: "numeric", month: "long" }).format(displayedMonth);
+  const selectedDateLabel = formatDate(selectedDate, { year: "numeric", month: "long", day: "numeric", weekday: "long" });
+
+  const changeMonth = (amount: number) => {
+    const nextMonth = new Date(displayedMonth.getFullYear(), displayedMonth.getMonth() + amount, 1);
+    setDisplayedMonth(nextMonth);
+    setSelectedDate(dateKey(nextMonth));
+  };
+
+  const goToToday = () => {
+    const today = new Date();
+    setDisplayedMonth(new Date(today.getFullYear(), today.getMonth(), 1));
+    setSelectedDate(todayString());
+  };
+
+  const handleDateClick = (date: Date, isCurrentMonth: boolean) => {
+    const key = dateKey(date);
+    if (!isCurrentMonth) setDisplayedMonth(new Date(date.getFullYear(), date.getMonth(), 1));
+    setSelectedDate(key);
+    onAdd(key);
+  };
+
   return (
     <>
       <PageHeading
         eyebrow="PLAN YOUR DAYS"
         title="일정과 할 일"
-        description={`놓치지 않도록 한곳에 모아 관리해요. 아직 할 일 ${openCount}개가 남아 있어요.`}
-        action={<button className="button button-primary" onClick={onAdd}><Plus size={17} /> 추가하기</button>}
+        description={`달력에서 날짜를 눌러 일정을 추가해요. 아직 할 일 ${openCount}개가 남아 있어요.`}
+        action={<button className="button button-primary" onClick={() => onAdd(selectedDate)}><Plus size={17} /> 선택 날짜에 추가</button>}
       />
+      <section className="panel calendar-panel">
+        <div className="calendar-toolbar">
+          <div className="calendar-month-nav">
+            <button className="icon-button" aria-label="이전 달" onClick={() => changeMonth(-1)}><ChevronLeft size={17} /></button>
+            <h2>{monthLabel}</h2>
+            <button className="icon-button" aria-label="다음 달" onClick={() => changeMonth(1)}><ChevronRight size={17} /></button>
+          </div>
+          <button className="button button-secondary calendar-today-button" onClick={goToToday}>오늘</button>
+        </div>
+        <div className="calendar-grid" role="grid" aria-label={`${monthLabel} 일정 달력`}>
+          {weekdays.map((day) => <div className="calendar-weekday" role="columnheader" key={day}>{day}</div>)}
+          {calendarDays.map((date) => {
+            const key = dateKey(date);
+            const daySchedules = schedulesByDate.get(key) ?? [];
+            const isCurrentMonth = date.getMonth() === displayedMonth.getMonth();
+            const isToday = key === todayString();
+            const isSelected = key === selectedDate;
+            const monthText = new Intl.DateTimeFormat("ko-KR", { month: "long" }).format(date);
+            return (
+              <button
+                type="button"
+                role="gridcell"
+                aria-selected={isSelected}
+                aria-label={`${monthText} ${date.getDate()}일, 일정 ${daySchedules.length}개. 눌러서 추가`}
+                className={`calendar-day${isCurrentMonth ? "" : " outside-month"}${isToday ? " today" : ""}${isSelected ? " selected" : ""}`}
+                key={key}
+                onClick={() => handleDateClick(date, isCurrentMonth)}
+              >
+                <span className="calendar-day-number">{date.getDate()}</span>
+                <span className="calendar-day-items">
+                  {daySchedules.slice(0, 2).map((item) => (
+                    <span
+                      className={`calendar-item ${item.kind}${item.done ? " done" : ""}`}
+                      key={item.id}
+                      title={`${item.kind === "task" ? "할 일" : "일정"}: ${item.title}`}
+                    >
+                      {item.title}
+                    </span>
+                  ))}
+                  {daySchedules.length > 2 ? <span className="calendar-more">+{daySchedules.length - 2}개</span> : null}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="calendar-hint"><span className="calendar-legend event" /> 일정 <span className="calendar-legend task" /> 할 일 <span>날짜를 누르면 바로 추가할 수 있어요.</span></div>
+      </section>
+
       <section className="panel full-panel">
+        <div className="selected-day-heading">
+          <div><span className="eyebrow">SELECTED DAY</span><h2>{selectedDateLabel}</h2></div>
+          <button className="button button-primary" onClick={() => onAdd(selectedDate)}><Plus size={16} /> 이 날짜에 추가</button>
+        </div>
         <div className="list-toolbar">
           <div className="filter-tabs">
             {([["all", "전체"], ["todo", "할 일"], ["done", "완료"]] as const).map(([id, label]) => (
               <button className={filter === id ? "active" : ""} key={id} onClick={() => setFilter(id)}>{label}</button>
             ))}
           </div>
-          <span className="list-count">{filtered.length}개 항목</span>
+          <span className="list-count">{selectedDateSchedules.length}개 항목</span>
         </div>
-        {filtered.length ? (
+        {selectedDateSchedules.length ? (
           <div className="full-schedule-list">
-            {filtered.map((item) => <ScheduleRow item={item} key={item.id} onToggle={onToggle} onDelete={onDelete} />)}
+            {selectedDateSchedules.map((item) => <ScheduleRow item={item} key={item.id} onToggle={onToggle} onDelete={onDelete} />)}
           </div>
         ) : (
           <EmptyState
             icon={ListTodo}
-            title={filter === "done" ? "완료한 항목이 아직 없어요" : "등록된 일정이 없어요"}
-            detail="작은 할 일부터 하나씩 적어볼까요?"
-            action={<button className="button button-primary" onClick={onAdd}><Plus size={16} /> 첫 일정 추가</button>}
+            title={filter === "done" ? "완료한 할 일이 없어요" : "이 날짜에는 일정이 없어요"}
+            detail="달력에서 날짜를 누르면 바로 일정을 추가할 수 있어요."
+            action={<button className="button button-primary" onClick={() => onAdd(selectedDate)}><Plus size={16} /> 이 날짜에 추가</button>}
           />
         )}
       </section>
-      <div className="inline-tip"><CircleHelp size={16} /> 반복 일정과 알림은 다음 업데이트에서 지원할 예정이에요.</div>
+      <div className="inline-tip"><CircleHelp size={16} /> 날짜를 선택하면 해당 날짜로 바로 추가할 수 있어요. 할 일은 날짜 아래에서 완료할 수 있습니다.</div>
     </>
   );
 }
@@ -1210,6 +1324,7 @@ SESSION_SECRET=32자_이상의_무작위_문자열`}</pre>
 
 function EntryModal({
   type,
+  initialDate,
   profile,
   onClose,
   onSchedule,
@@ -1219,6 +1334,7 @@ function EntryModal({
   onDiary,
 }: {
   type: Exclude<Modal, null>;
+  initialDate?: string;
   profile: Profile;
   onClose: () => void;
   onSchedule: (title: string, date: string, kind: "task" | "event") => void;
@@ -1228,7 +1344,7 @@ function EntryModal({
   onDiary: (title: string, content: string, mood: string, date: string) => void;
 }) {
   const [title, setTitle] = useState("");
-  const [date, setDate] = useState(todayString());
+  const [date, setDate] = useState(initialDate ?? todayString());
   const [itemKind, setItemKind] = useState<"task" | "event">("task");
   const [recordKind, setRecordKind] = useState<RecordKind>("study");
   const [minutes, setMinutes] = useState("30");
