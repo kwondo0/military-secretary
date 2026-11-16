@@ -11,6 +11,8 @@ npm run dev
 
 브라우저에서 [http://localhost:3000](http://localhost:3000)을 여세요.
 
+다른 기기에서 개발 서버에 접속하려면 `next.config.ts`의 `allowedDevOrigins`에 서버 PC의 IP 주소를 등록하고 서버를 다시 시작하세요. IP 주소가 바뀌면 이 값도 업데이트해야 합니다.
+
 ## 기능
 
 - 입대일과 전역 예정일에 따른 복무, 진행률 및 남은 기간 계산
