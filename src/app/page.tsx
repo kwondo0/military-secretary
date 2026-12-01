@@ -8,7 +8,7 @@ export default function Home() {
         <div className="route-fallback">군 비서를 준비하고 있어요...</div>
       }
     >
-      <MilitarySecretary />
+      <MilitarySecretary initialSection="dashboard" />
     </Suspense>
   )
 }

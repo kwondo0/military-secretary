@@ -4,6 +4,11 @@ import type { NextRequest } from "next/server";
 export const SESSION_COOKIE = "military-secretary-session";
 const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 7;
 
+type SessionPayload = {
+  userId: string;
+  expiresAt: number;
+};
+
 function sessionSecret() {
   const secret = process.env.SESSION_SECRET;
   if (!secret || secret.length < 32) {
@@ -22,29 +27,47 @@ function safeEqual(left: string, right: string) {
   return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);
 }
 
-export function verifyPassword(password: string) {
+export function verifyLegacyPassword(password: string) {
   const expected = process.env.APP_PASSWORD;
   if (!expected) return false;
   return safeEqual(password, expected);
 }
 
-export function createSessionToken() {
-  const payload = `${Date.now() + SESSION_DURATION_SECONDS * 1000}`;
+export function createSessionToken(userId: string) {
+  const payload = Buffer.from(
+    JSON.stringify({
+      userId,
+      expiresAt: Date.now() + SESSION_DURATION_SECONDS * 1000,
+    } satisfies SessionPayload),
+  ).toString("base64url");
   return `${payload}.${signature(payload)}`;
 }
 
-export function hasValidSession(request: NextRequest) {
+export function getSessionUserId(request: NextRequest) {
   const token = request.cookies.get(SESSION_COOKIE)?.value;
-  if (!token) return false;
+  if (!token) return null;
 
-  const [expiresAt, suppliedSignature, extra] = token.split(".");
-  if (!expiresAt || !suppliedSignature || extra || !/^\d+$/.test(expiresAt)) return false;
-  if (Number(expiresAt) <= Date.now()) return false;
+  const [payload, suppliedSignature, extra] = token.split(".");
+  if (!payload || !suppliedSignature || extra) return null;
 
   try {
-    return safeEqual(signature(expiresAt), suppliedSignature);
+    if (!safeEqual(signature(payload), suppliedSignature)) return null;
+    const parsed: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      !("userId" in parsed) ||
+      typeof parsed.userId !== "string" ||
+      !parsed.userId ||
+      !("expiresAt" in parsed) ||
+      typeof parsed.expiresAt !== "number" ||
+      parsed.expiresAt <= Date.now()
+    ) {
+      return null;
+    }
+    return parsed.userId;
   } catch {
-    return false;
+    return null;
   }
 }
 

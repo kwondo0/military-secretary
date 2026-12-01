@@ -1,11 +1,10 @@
 import { NextRequest } from "next/server";
 import { connection } from "next/server";
-import { hasValidSession, isSameOriginRequest } from "@/lib/auth";
+import { getSessionUserId, isSameOriginRequest } from "@/lib/auth";
 import { getMongoDatabase } from "@/lib/mongodb";
 import { parseWorkspace } from "@/lib/workspace";
 import type { WorkspaceData } from "@/lib/workspace";
 
-const WORKSPACE_ID = "personal";
 type MongoWorkspace = {
   _id: string;
   data: WorkspaceData;
@@ -15,14 +14,15 @@ type MongoWorkspace = {
 
 export async function GET(request: NextRequest) {
   await connection();
-  if (!hasValidSession(request)) {
+  const userId = getSessionUserId(request);
+  if (!userId) {
     return Response.json({ error: "로그인이 필요합니다." }, { status: 401 });
   }
 
   try {
     const workspace = await (await getMongoDatabase())
       .collection<MongoWorkspace>("workspaces")
-      .findOne({ _id: WORKSPACE_ID });
+      .findOne({ _id: userId });
     const data = workspace ? parseWorkspace(workspace.data) : null;
     if (workspace && !data) {
       return Response.json({ error: "저장된 데이터 형식이 올바르지 않습니다." }, { status: 500 });
@@ -35,7 +35,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
-  if (!hasValidSession(request)) {
+  const userId = getSessionUserId(request);
+  if (!userId) {
     return Response.json({ error: "로그인이 필요합니다." }, { status: 401 });
   }
   if (!isSameOriginRequest(request)) {
@@ -62,7 +63,7 @@ export async function PUT(request: NextRequest) {
     await (await getMongoDatabase())
       .collection<MongoWorkspace>("workspaces")
       .updateOne(
-        { _id: WORKSPACE_ID },
+        { _id: userId },
         { $set: { data, updatedAt: new Date() }, $setOnInsert: { createdAt: new Date() } },
         { upsert: true },
       );

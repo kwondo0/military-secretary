@@ -8,19 +8,18 @@ import {
   CalendarDays,
   Check,
   CheckCheck,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
   Clock3,
   Dumbbell,
   Flag,
-  FolderHeart,
   LayoutDashboard,
   ListTodo,
   LockKeyhole,
   LogOut,
-  PenLine,
+  MessageCircle,
+  Plane,
   Pencil,
   Plus,
   ShieldCheck,
@@ -31,14 +30,26 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
-import { EMPTY_WORKSPACE } from "@/lib/workspace";
-import type { ActivityRecord, AssetItem, DiaryEntry, Profile, ScheduleItem, WorkspaceData } from "@/lib/workspace";
+import { usePathname, useRouter } from "next/navigation";
+import CommunityPage from "@/components/community-page";
+import type { PublicAccount } from "@/lib/accounts";
+import { calculateDischargeDate, isServiceType, SERVICE_TYPES } from "@/lib/service-dates";
+import { calculateVirtualFinance } from "@/lib/virtual-finance";
+import { EMPTY_VACATION, EMPTY_WORKSPACE } from "@/lib/workspace";
+import type { ActivityRecord, AssetItem, DiaryEntry, Profile, ScheduleItem, VacationData, VacationKind, VacationUsage, VirtualFinanceSettings, WorkspaceData } from "@/lib/workspace";
 
-type Section = "dashboard" | "schedule" | "growth" | "service" | "assets" | "diary";
+type Section = "dashboard" | "schedule" | "growth" | "service" | "vacation" | "assets" | "community";
 type Modal = "schedule" | "record" | "service" | "asset" | "diary" | null;
 type RecordKind = "study" | "exercise";
+type MoneyUnit = "won" | "thousandWon" | "tenThousandWon";
 
 const STORAGE_KEY = "military-secretary.workspace.v1";
+const moneyUnitMultipliers: Record<MoneyUnit, number> = {
+  won: 1,
+  thousandWon: 1_000,
+  tenThousandWon: 10_000,
+};
+let workspaceStorageKey = STORAGE_KEY;
 const EMPTY_DATA = EMPTY_WORKSPACE;
 type WorkspaceSnapshot = {
   data: WorkspaceData;
@@ -59,8 +70,9 @@ const sections: { id: Section; label: string; icon: typeof LayoutDashboard }[] =
   { id: "schedule", label: "일정 · 할 일", icon: ListTodo },
   { id: "growth", label: "자기계발", icon: BookOpen },
   { id: "service", label: "복무 관리", icon: Flag },
+  { id: "vacation", label: "휴가 관리", icon: Plane },
   { id: "assets", label: "자산 관리", icon: Wallet },
-  { id: "diary", label: "나의 기록", icon: FolderHeart },
+  { id: "community", label: "커뮤니티", icon: MessageCircle },
 ];
 
 function todayString() {
@@ -112,10 +124,14 @@ function isWorkspaceData(value: unknown): value is WorkspaceData {
   const data = value as Record<string, unknown>;
   if (!data.profile || typeof data.profile !== "object") return false;
   const profile = data.profile as Record<string, unknown>;
+  const serviceType = profile.serviceType === undefined ? "army" : profile.serviceType;
   const assets = data.assets ?? [];
+  const virtualFinance = data.virtualFinance ?? null;
+  const vacation = data.vacation ?? EMPTY_VACATION;
   const diary = data.diary ?? [];
   return (
     typeof profile.nickname === "string" &&
+    isServiceType(serviceType) &&
     isDateValue(profile.enlistmentDate) &&
     isDateValue(profile.dischargeDate) &&
     Array.isArray(data.schedules) &&
@@ -124,6 +140,8 @@ function isWorkspaceData(value: unknown): value is WorkspaceData {
     data.records.every(isActivityRecord) &&
     Array.isArray(assets) &&
     assets.every(isAssetItem) &&
+    isVirtualFinanceSettings(virtualFinance) &&
+    isVacationData(vacation) &&
     Array.isArray(diary) &&
     diary.every(isDiaryEntry)
   );
@@ -132,7 +150,48 @@ function isWorkspaceData(value: unknown): value is WorkspaceData {
 function normalizeWorkspace(value: unknown): WorkspaceData | null {
   if (!isWorkspaceData(value)) return null;
   const data = value as WorkspaceData;
-  return { ...data, assets: data.assets ?? [], diary: data.diary ?? [] };
+  return {
+    ...data,
+    profile: {
+      ...data.profile,
+      serviceType: data.profile.serviceType ?? "army",
+    },
+    assets: data.assets ?? [],
+    virtualFinance: data.virtualFinance ?? null,
+    vacation: data.vacation ?? EMPTY_VACATION,
+    diary: data.diary ?? [],
+  };
+}
+
+function isVirtualFinanceSettings(value: unknown): value is VirtualFinanceSettings | null {
+  if (value === null) return true;
+  if (!value || typeof value !== "object") return false;
+  const settings = value as Record<string, unknown>;
+  if (
+    !Number.isSafeInteger(settings.monthlySalary) ||
+    Number(settings.monthlySalary) < 1 ||
+    Number(settings.monthlySalary) > 10_000_000 ||
+    !Number.isInteger(settings.payday) ||
+    Number(settings.payday) < 1 ||
+    Number(settings.payday) > 28 ||
+    typeof settings.startMonth !== "string" ||
+    !/^\d{4}-(0[1-9]|1[0-2])$/.test(settings.startMonth) ||
+    settings.startMonth < "2000-01" ||
+    !Number.isSafeInteger(settings.openingBalance) ||
+    Number(settings.openingBalance) < 0 ||
+    Number(settings.openingBalance) > 1_000_000_000 ||
+    !Array.isArray(settings.savingsAmounts) ||
+    settings.savingsAmounts.length !== 2 ||
+    !settings.savingsAmounts.every(
+      (amount) => Number.isSafeInteger(amount) && Number(amount) >= 0 && Number(amount) <= 300_000,
+    )
+  ) {
+    return false;
+  }
+  return (
+    Number(settings.savingsAmounts[0]) + Number(settings.savingsAmounts[1]) <= 550_000 &&
+    Number(settings.savingsAmounts[0]) + Number(settings.savingsAmounts[1]) <= Number(settings.monthlySalary)
+  );
 }
 
 function isScheduleItem(value: unknown): value is ScheduleItem {
@@ -191,6 +250,52 @@ function isDiaryEntry(value: unknown): value is DiaryEntry {
   );
 }
 
+function isVacationData(value: unknown): value is VacationData {
+  if (!value || typeof value !== "object") return false;
+  const vacation = value as Record<string, unknown>;
+  return (
+    Array.isArray(vacation.allocations) &&
+    vacation.allocations.length === 3 &&
+    vacation.allocations.every(
+      (days) => typeof days === "number" && Number.isFinite(days) && days >= 0 && days <= 365 && days * 2 % 1 === 0,
+    ) &&
+    Array.isArray(vacation.usages) &&
+    vacation.usages.every(isVacationUsage)
+  );
+}
+
+function isVacationUsage(value: unknown): value is VacationUsage {
+  if (!value || typeof value !== "object") return false;
+  const usage = value as Record<string, unknown>;
+  return (
+    typeof usage.id === "string" &&
+    (usage.kind === "annual" || usage.kind === "reward" || usage.kind === "other") &&
+    typeof usage.days === "number" &&
+    Number.isFinite(usage.days) &&
+    usage.days > 0 &&
+    usage.days <= 365 &&
+    usage.days * 2 % 1 === 0 &&
+    isDateValue(usage.date) &&
+    Boolean(usage.date) &&
+    typeof usage.note === "string" &&
+    usage.note.length <= 200
+  );
+}
+
+const vacationKinds: { id: VacationKind; label: string }[] = [
+  { id: "annual", label: "연가" },
+  { id: "reward", label: "포상휴가" },
+  { id: "other", label: "기타 휴가" },
+];
+
+function vacationKindLabel(kind: VacationKind) {
+  return vacationKinds.find((item) => item.id === kind)?.label ?? "휴가";
+}
+
+function formatVacationDays(days: number) {
+  return Number.isInteger(days) ? String(days) : days.toFixed(1);
+}
+
 function subscribeWorkspace(listener: () => void) {
   workspaceListeners.add(listener);
   return () => workspaceListeners.delete(listener);
@@ -201,7 +306,7 @@ function getWorkspaceSnapshot(): WorkspaceSnapshot {
   if (workspaceSnapshot) return workspaceSnapshot;
 
   try {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
+    const saved = window.localStorage.getItem(workspaceStorageKey);
     if (!saved) {
       workspaceSnapshot = EMPTY_SNAPSHOT;
     } else {
@@ -225,6 +330,12 @@ function getWorkspaceSnapshot(): WorkspaceSnapshot {
   return workspaceSnapshot;
 }
 
+function activateWorkspaceStorage(userId?: string) {
+  workspaceStorageKey = userId ? `${STORAGE_KEY}.${userId}` : STORAGE_KEY;
+  workspaceSnapshot = undefined;
+  publishWorkspace(getWorkspaceSnapshot());
+}
+
 function publishWorkspace(snapshot: WorkspaceSnapshot) {
   workspaceSnapshot = snapshot;
   workspaceListeners.forEach((listener) => listener());
@@ -232,7 +343,7 @@ function publishWorkspace(snapshot: WorkspaceSnapshot) {
 
 function replaceWorkspaceData(data: WorkspaceData) {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    window.localStorage.setItem(workspaceStorageKey, JSON.stringify(data));
     publishWorkspace({ data, notice: "", storageIssue: false });
   } catch {
     publishWorkspace({
@@ -245,7 +356,7 @@ function replaceWorkspaceData(data: WorkspaceData) {
 
 function saveWorkspace(data: WorkspaceData, successMessage = "변경 사항을 이 브라우저에 저장했어요.") {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    window.localStorage.setItem(workspaceStorageKey, JSON.stringify(data));
     publishWorkspace({ data, notice: successMessage, storageIssue: false });
   } catch {
     publishWorkspace({
@@ -277,30 +388,56 @@ function greeting() {
   return "오늘 하루도 수고했어요";
 }
 
+async function loadAccountWorkspace(userId: string) {
+  activateWorkspaceStorage(userId);
+  const response = await fetch("/api/workspace", { cache: "no-store" });
+  const result = await response.json() as { data?: unknown; empty?: boolean; error?: string };
+  if (!response.ok) throw new Error(result.error || "저장된 데이터를 불러오지 못했습니다.");
+  if (result.empty) {
+    replaceWorkspaceData(EMPTY_DATA);
+    return;
+  }
+  const remoteData = normalizeWorkspace(result.data);
+  if (!remoteData) throw new Error("MongoDB에 저장된 데이터 형식이 올바르지 않습니다.");
+  replaceWorkspaceData(remoteData);
+}
+
 let workspaceSaveQueue: Promise<void> = Promise.resolve();
 
-export default function MilitarySecretary() {
+export default function MilitarySecretary({ initialSection }: { initialSection?: Section } = {}) {
   const snapshot = useSyncExternalStore(
     subscribeWorkspace,
     getWorkspaceSnapshot,
     () => EMPTY_SNAPSHOT,
   );
   const { data, notice, storageIssue } = snapshot;
-  const [section, setSection] = useState<Section>("dashboard");
+  const router = useRouter();
+  const pathname = usePathname();
+  const pathSection = pathname?.replace(/^\/|\/$/g, "") as Section;
+  const section = sections.some((item) => item.id === pathSection)
+    ? pathSection
+    : (initialSection ?? "dashboard");
   const [modal, setModal] = useState<Modal>(null);
   const [scheduleDate, setScheduleDate] = useState(todayString());
   const [authMode, setAuthMode] = useState<"checking" | "local" | "database" | "login" | "setup">("checking");
   const [authError, setAuthError] = useState("");
+  const [account, setAccount] = useState<PublicAccount | null>(null);
+
+  const navigateToSection = (nextSection: Section) => {
+    router.push(nextSection === "dashboard" ? "/" : `/${nextSection}`);
+  };
 
   useEffect(() => {
     let active = true;
     const initialize = async () => {
       try {
         const sessionResponse = await fetch("/api/auth/session", { cache: "no-store" });
+        if (!sessionResponse.ok) throw new Error("계정 정보를 확인하지 못했습니다.");
         const session = await sessionResponse.json() as {
           mode: "local" | "database";
           authenticated: boolean;
           authConfigured: boolean;
+          user?: PublicAccount;
         };
         if (!active) return;
         if (session.mode === "local") {
@@ -316,26 +453,14 @@ export default function MilitarySecretary() {
           return;
         }
 
-        const response = await fetch("/api/workspace", { cache: "no-store" });
-        const result = await response.json() as { data?: unknown; empty?: boolean; error?: string };
-        if (!response.ok) throw new Error(result.error || "저장된 데이터를 불러오지 못했습니다.");
-
-        const localData = getWorkspaceSnapshot().data;
-        if (result.empty) {
-          const saveResponse = await fetch("/api/workspace", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(localData),
-          });
-          if (!saveResponse.ok) throw new Error("기존 브라우저 데이터를 MongoDB로 옮기지 못했습니다.");
-        } else if (isWorkspaceData(result.data)) {
-          replaceWorkspaceData(normalizeWorkspace(result.data) ?? EMPTY_DATA);
-        } else {
-          throw new Error("MongoDB에 저장된 데이터 형식이 올바르지 않습니다.");
-        }
+        if (!session.user) throw new Error("로그인한 계정 정보를 확인하지 못했습니다.");
+        await loadAccountWorkspace(session.user.id);
+        if (!active) return;
+        setAccount(session.user);
         setAuthMode("database");
       } catch (error) {
         if (!active) return;
+        activateWorkspaceStorage();
         setAuthError(error instanceof Error ? error.message : "서버에 연결하지 못했습니다.");
         setAuthMode("login");
       }
@@ -413,6 +538,34 @@ export default function MilitarySecretary() {
     });
   };
 
+  const saveVirtualFinance = (virtualFinance: VirtualFinanceSettings | null) => {
+    saveData({ ...data, virtualFinance });
+  };
+
+  const saveVacationAllocations = (allocations: VacationData["allocations"]) => {
+    saveData({ ...data, vacation: { ...data.vacation, allocations } });
+  };
+
+  const addVacationUsage = (kind: VacationKind, days: number, date: string, note: string) => {
+    saveData({
+      ...data,
+      vacation: {
+        ...data.vacation,
+        usages: [{ id: createId(), kind, days, date, note }, ...data.vacation.usages],
+      },
+    });
+  };
+
+  const deleteVacationUsage = (id: string) => {
+    saveData({
+      ...data,
+      vacation: {
+        ...data.vacation,
+        usages: data.vacation.usages.filter((usage) => usage.id !== id),
+      },
+    });
+  };
+
   const addDiaryEntry = (title: string, content: string, mood: string, date: string) => {
     saveData({
       ...data,
@@ -441,10 +594,6 @@ export default function MilitarySecretary() {
     saveData({ ...data, assets: data.assets.filter((item) => item.id !== id) });
   };
 
-  const deleteDiaryEntry = (id: string) => {
-    saveData({ ...data, diary: data.diary.filter((entry) => entry.id !== id) });
-  };
-
   const openSchedule = (date = todayString()) => {
     setScheduleDate(date);
     setModal("schedule");
@@ -456,35 +605,59 @@ export default function MilitarySecretary() {
     saveData(EMPTY_DATA);
   };
 
-  const handleLogin = async (password: string) => {
+  const handleLogin = async (nickname: string, password: string) => {
     setAuthError("");
     try {
       const loginResponse = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ nickname, password }),
       });
-      const loginResult = await loginResponse.json() as { error?: string };
+      const loginResult = await loginResponse.json() as { error?: string; user?: PublicAccount };
       if (!loginResponse.ok) throw new Error(loginResult.error || "로그인하지 못했습니다.");
-      const response = await fetch("/api/workspace", { cache: "no-store" });
-      const result = await response.json() as { data?: unknown; empty?: boolean; error?: string };
-      if (!response.ok) throw new Error(result.error || "저장된 데이터를 불러오지 못했습니다.");
-      if (result.empty) {
-        const currentData = getWorkspaceSnapshot().data;
-        const saveResponse = await fetch("/api/workspace", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(currentData),
-        });
-        if (!saveResponse.ok) throw new Error("브라우저 데이터를 MongoDB로 옮기지 못했습니다.");
-      } else {
-        const remoteData = normalizeWorkspace(result.data);
-        if (!remoteData) throw new Error("MongoDB에 저장된 데이터 형식이 올바르지 않습니다.");
-        replaceWorkspaceData(remoteData);
-      }
+      if (!loginResult.user) throw new Error("로그인 응답에서 계정 정보를 찾을 수 없습니다.");
+      await loadAccountWorkspace(loginResult.user.id);
+      setAccount(loginResult.user);
       setAuthMode("database");
     } catch (error) {
+      activateWorkspaceStorage();
       setAuthError(error instanceof Error ? error.message : "로그인하지 못했습니다.");
+    }
+  };
+
+  const handleRegister = async (
+    nickname: string,
+    password: string,
+    migrationSource: "none" | "browser" | "database",
+    legacyPassword: string,
+  ) => {
+    setAuthError("");
+    try {
+      const requestBody: {
+        nickname: string;
+        password: string;
+        legacyPassword?: string;
+        workspaceData?: WorkspaceData;
+      } = { nickname, password };
+      if (migrationSource === "browser") {
+        requestBody.workspaceData = getWorkspaceSnapshot().data;
+      } else if (migrationSource === "database") {
+        requestBody.legacyPassword = legacyPassword;
+      }
+      const response = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(requestBody),
+      });
+      const result = await response.json() as { error?: string; user?: PublicAccount };
+      if (!response.ok) throw new Error(result.error || "가입하지 못했습니다.");
+      if (!result.user) throw new Error("가입 응답에서 계정 정보를 찾을 수 없습니다.");
+      await loadAccountWorkspace(result.user.id);
+      setAccount(result.user);
+      setAuthMode("database");
+    } catch (error) {
+      activateWorkspaceStorage();
+      setAuthError(error instanceof Error ? error.message : "가입하지 못했습니다.");
     }
   };
 
@@ -493,8 +666,10 @@ export default function MilitarySecretary() {
       const response = await fetch("/api/auth/logout", { method: "POST" });
       if (!response.ok) throw new Error("로그아웃하지 못했습니다.");
       setAuthError("");
+      setAccount(null);
+      activateWorkspaceStorage();
       setAuthMode("login");
-      setSection("dashboard");
+      navigateToSection("dashboard");
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : "로그아웃하지 못했습니다.");
     }
@@ -504,7 +679,7 @@ export default function MilitarySecretary() {
     return <div className="route-fallback">군 비서를 준비하고 있어요...</div>;
   }
   if (authMode === "login" || authMode === "setup") {
-    return <LoginPage mode={authMode} error={authError} onLogin={handleLogin} />;
+    return <LoginPage mode={authMode} error={authError} onLogin={handleLogin} onRegister={handleRegister} />;
   }
 
   return (
@@ -521,7 +696,7 @@ export default function MilitarySecretary() {
             <button
               className={`nav-link ${section === id ? "active" : ""}`}
               key={id}
-              onClick={() => setSection(id)}
+              onClick={() => navigateToSection(id)}
             >
               <Icon size={18} strokeWidth={1.8} />
               <span>{label}</span>
@@ -532,11 +707,11 @@ export default function MilitarySecretary() {
         <div className="sidebar-spacer" />
         <div className="privacy-note">
           <div className="privacy-icon"><LockKeyhole size={16} /></div>
-          <strong>{authMode === "database" ? "MongoDB에 동기화돼요" : "내 기기에만 저장돼요"}</strong>
-          <p>{authMode === "database" ? "비밀번호로 보호된 개인 저장 공간입니다." : "MongoDB 설정 전까지 이 브라우저에 저장합니다."}</p>
+          <strong>{authMode === "database" ? "계정별로 동기화돼요" : "내 기기에만 저장돼요"}</strong>
+          <p>{authMode === "database" ? "개인 데이터는 계정별로 안전하게 보관됩니다." : "MongoDB 설정 전까지 이 브라우저에 저장합니다."}</p>
         </div>
         <div className="sidebar-footer">
-          <span className="online-dot" /><span>{authMode === "database" ? "개인용 동기화" : "개인용"}</span><span className="version">v1.0</span>
+          <span className="online-dot" /><span>{authMode === "database" ? "커뮤니티 연결" : "개인용"}</span><span className="version">v1.0</span>
         </div>
       </aside>
 
@@ -553,10 +728,10 @@ export default function MilitarySecretary() {
                 year: "numeric", month: "long", day: "numeric", weekday: "short",
               })}
             </span>
-            <button className="profile-chip" onClick={() => setModal("service")} title="복무 정보 수정">
-              <span className="avatar">{data.profile.nickname.slice(0, 1) || "나"}</span>
-              <span>{data.profile.nickname || "내 프로필"}</span><ChevronDown size={14} />
-            </button>
+            <div className="profile-chip" title={account ? "계정 닉네임" : "내 프로필"}>
+              <span className="avatar">{(account?.nickname || data.profile.nickname).slice(0, 1) || "나"}</span>
+              <span>{account?.nickname || data.profile.nickname || "내 프로필"}</span>
+            </div>
             {authMode === "database" ? (
               <button
                 className="icon-button"
@@ -593,7 +768,7 @@ export default function MilitarySecretary() {
                 remainingDays={remainingDays}
                 schedules={upcomingSchedules}
                 records={currentMonthRecords}
-                onNavigate={setSection}
+                onNavigate={navigateToSection}
                 onAdd={(type) => type === "schedule" ? openSchedule() : setModal(type)}
                 onToggle={toggleSchedule}
                 onSetService={() => setModal("service")}
@@ -613,15 +788,31 @@ export default function MilitarySecretary() {
             {section === "service" ? (
               <ServicePage profile={data.profile} progress={progress} remainingDays={remainingDays} onEdit={() => setModal("service")} />
             ) : null}
-            {section === "assets" ? <AssetsPage items={data.assets} onAdd={() => setModal("asset")} onDelete={deleteAsset} /> : null}
-            {section === "diary" ? <DiaryPage entries={data.diary} onAdd={() => setModal("diary")} onDelete={deleteDiaryEntry} /> : null}
+            {section === "vacation" ? (
+              <VacationPage
+                vacation={data.vacation}
+                onSaveAllocations={saveVacationAllocations}
+                onAddUsage={addVacationUsage}
+                onDeleteUsage={deleteVacationUsage}
+              />
+            ) : null}
+            {section === "assets" ? (
+              <AssetsPage
+                items={data.assets}
+                settings={data.virtualFinance}
+                onAdd={() => setModal("asset")}
+                onDelete={deleteAsset}
+                onSaveSettings={saveVirtualFinance}
+              />
+            ) : null}
+            {section === "community" ? <CommunityPage accountId={account?.id ?? ""} enabled={authMode === "database"} /> : null}
           </>
         </div>
       </main>
 
       <nav className="mobile-nav" aria-label="모바일 주 메뉴">
         {sections.map(({ id, label, icon: Icon }) => (
-          <button className={section === id ? "active" : ""} key={id} onClick={() => setSection(id)}>
+          <button className={section === id ? "active" : ""} key={id} onClick={() => navigateToSection(id)}>
             <Icon size={19} /><span>{label.split(" · ")[0]}</span>
           </button>
         ))}
@@ -1162,37 +1353,433 @@ function formatWon(amount: number) {
   return `${new Intl.NumberFormat("ko-KR").format(amount)}원`;
 }
 
+function getMoneyUnit(amount: string): MoneyUnit {
+  const value = Number(amount);
+  if (amount && Number.isSafeInteger(value) && value % 10_000 === 0) return "tenThousandWon";
+  if (amount && Number.isSafeInteger(value) && value % 1_000 === 0) return "thousandWon";
+  return amount ? "won" : "tenThousandWon";
+}
+
+function formatMoneyInput(amount: string, unit: MoneyUnit) {
+  if (!amount) return "";
+  const value = Number(amount);
+  return Number.isSafeInteger(value) ? String(value / moneyUnitMultipliers[unit]) : "";
+}
+
+function MoneyInput({
+  label,
+  value,
+  onChange,
+  min,
+  max,
+  placeholder,
+  stepWon = 1,
+  required = true,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  min: number;
+  max: number;
+  placeholder: string;
+  stepWon?: number;
+  required?: boolean;
+}) {
+  const [unit, setUnit] = useState<MoneyUnit>(() => getMoneyUnit(value));
+  const [inputValue, setInputValue] = useState(() => formatMoneyInput(value, getMoneyUnit(value)));
+  const multiplier = moneyUnitMultipliers[unit];
+
+  return (
+    <div className="money-input-control">
+      <input
+        type="number"
+        aria-label={label}
+        min={min / multiplier}
+        max={max / multiplier}
+        step={stepWon / multiplier}
+        value={inputValue}
+        onChange={(event) => {
+          const nextValue = event.target.value;
+          setInputValue(nextValue);
+          const amount = Number(nextValue) * multiplier;
+          onChange(!nextValue ? "" : Number.isSafeInteger(amount) ? String(amount) : "");
+        }}
+        placeholder={placeholder}
+        required={required}
+      />
+      <select
+        aria-label={`${label} 단위`}
+        value={unit}
+        onChange={(event) => {
+          const nextUnit = event.target.value;
+          if (nextUnit !== "won" && nextUnit !== "thousandWon" && nextUnit !== "tenThousandWon") {
+            return;
+          }
+          setUnit(nextUnit);
+          setInputValue(formatMoneyInput(value, nextUnit));
+        }}
+      >
+        <option value="won">원</option>
+        <option value="thousandWon">천원</option>
+        <option value="tenThousandWon">만원</option>
+      </select>
+    </div>
+  );
+}
+
+function VacationPage({
+  vacation,
+  onSaveAllocations,
+  onAddUsage,
+  onDeleteUsage,
+}: {
+  vacation: VacationData;
+  onSaveAllocations: (allocations: VacationData["allocations"]) => void;
+  onAddUsage: (kind: VacationKind, days: number, date: string, note: string) => void;
+  onDeleteUsage: (id: string) => void;
+}) {
+  const [allocationModalOpen, setAllocationModalOpen] = useState(false);
+  const [usageModalOpen, setUsageModalOpen] = useState(false);
+  const usedDays = vacationKinds.map(({ id }) =>
+    vacation.usages.filter((usage) => usage.kind === id).reduce((sum, usage) => sum + usage.days, 0),
+  );
+  const totalAllocated = vacation.allocations.reduce((sum, days) => sum + days, 0);
+  const totalUsed = usedDays.reduce((sum, days) => sum + days, 0);
+  const remainingDays: VacationData["allocations"] = [
+    Math.max(0, vacation.allocations[0] - (usedDays[0] ?? 0)),
+    Math.max(0, vacation.allocations[1] - (usedDays[1] ?? 0)),
+    Math.max(0, vacation.allocations[2] - (usedDays[2] ?? 0)),
+  ];
+  const totalRemaining = remainingDays.reduce((sum, days) => sum + days, 0);
+  const hasOveruse = vacation.allocations.some((days, index) => (usedDays[index] ?? 0) > days);
+  const recentUsages = [...vacation.usages].sort(
+    (left, right) => right.date.localeCompare(left.date) || right.id.localeCompare(left.id),
+  );
+
+  return (
+    <>
+      <PageHeading
+        eyebrow="MY TIME OFF"
+        title="휴가 관리"
+        description="직접 입력한 부여 일수와 사용 기록으로 남은 휴가를 계산해요."
+        action={
+          <div className="asset-heading-actions">
+            <button className="button button-secondary" onClick={() => setAllocationModalOpen(true)}>
+              <Pencil size={15} /> 부여 일수 설정
+            </button>
+            <button
+              className="button button-primary"
+              onClick={() => setUsageModalOpen(true)}
+              disabled={totalRemaining <= 0}
+            >
+              <Plus size={17} /> 사용 기록
+            </button>
+          </div>
+        }
+      />
+      <div className="vacation-summary-grid">
+        <div className="vacation-summary-card panel"><span>총 부여 일수</span><strong>{formatVacationDays(totalAllocated)}<small>일</small></strong></div>
+        <div className="vacation-summary-card panel"><span>총 사용 일수</span><strong>{formatVacationDays(totalUsed)}<small>일</small></strong></div>
+        <div className="vacation-summary-card panel"><span>남은 휴가</span><strong>{formatVacationDays(totalRemaining)}<small>일</small></strong></div>
+      </div>
+      <div className="vacation-category-grid">
+        {vacationKinds.map(({ id, label }, index) => {
+          const allocated = vacation.allocations[index] ?? 0;
+          const used = usedDays[index] ?? 0;
+          const remaining = remainingDays[index] ?? 0;
+          return (
+            <section className="vacation-category-card panel" key={id}>
+              <div className="vacation-category-heading">
+                <span className="vacation-category-icon"><Plane size={17} /></span>
+                <strong>{label}</strong>
+              </div>
+              <div className="vacation-category-values">
+                <span>부여 <strong>{formatVacationDays(allocated)}일</strong></span>
+                <span>사용 <strong>{formatVacationDays(used)}일</strong></span>
+              </div>
+              <div className="vacation-remaining">
+                <span>남은 일수</span>
+                <strong>{formatVacationDays(remaining)}일</strong>
+              </div>
+              {used > allocated ? (
+                <p className="vacation-overuse">등록된 사용량이 부여 일수보다 {formatVacationDays(used - allocated)}일 많아요.</p>
+              ) : null}
+            </section>
+          );
+        })}
+      </div>
+      {hasOveruse ? (
+        <p className="vacation-overuse-note" role="status">부여 일수를 사용 기록보다 적게 설정한 항목은 남은 일수를 0일로 표시합니다. 입력한 값을 확인해 주세요.</p>
+      ) : null}
+      <section className="panel full-panel vacation-history">
+        <div className="selected-day-heading">
+          <div><span className="eyebrow">VACATION HISTORY</span><h2>휴가 사용 기록</h2></div>
+          <span className="list-count">{recentUsages.length}개 기록</span>
+        </div>
+        {recentUsages.length ? (
+          <div className="record-list">
+            {recentUsages.map((usage) => (
+              <div className="record-row vacation-record-row" key={usage.id}>
+                <span className="vacation-usage-kind">{vacationKindLabel(usage.kind)}</span>
+                <div className="record-info">
+                  <strong>{formatDate(usage.date, { year: "numeric", month: "long", day: "numeric" })}</strong>
+                  <span>{usage.note || "메모 없음"}</span>
+                </div>
+                <strong className="vacation-usage-days">−{formatVacationDays(usage.days)}일</strong>
+                <button className="row-delete" aria-label="휴가 사용 기록 삭제" onClick={() => onDeleteUsage(usage.id)}><Trash2 size={15} /></button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            icon={Plane}
+            title="아직 사용 기록이 없어요"
+            detail="휴가 사용 내역을 기록하면 종류별로 남은 일수를 확인할 수 있어요."
+            action={<button className="button button-primary" onClick={() => setAllocationModalOpen(true)}>부여 일수 설정</button>}
+          />
+        )}
+      </section>
+      {allocationModalOpen ? (
+        <VacationAllocationModal
+          allocations={vacation.allocations}
+          onClose={() => setAllocationModalOpen(false)}
+          onSave={(allocations) => {
+            onSaveAllocations(allocations);
+            setAllocationModalOpen(false);
+          }}
+        />
+      ) : null}
+      {usageModalOpen ? (
+        <VacationUsageModal
+          remaining={remainingDays}
+          onClose={() => setUsageModalOpen(false)}
+          onSave={(kind, days, date, note) => {
+            onAddUsage(kind, days, date, note);
+            setUsageModalOpen(false);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function VacationAllocationModal({
+  allocations,
+  onClose,
+  onSave,
+}: {
+  allocations: VacationData["allocations"];
+  onClose: () => void;
+  onSave: (allocations: VacationData["allocations"]) => void;
+}) {
+  const [values, setValues] = useState(allocations.map(String));
+  const [error, setError] = useState("");
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const parsed = values.map(Number);
+    if (parsed.some((days) => !Number.isFinite(days) || days < 0 || days > 365 || days * 2 % 1 !== 0)) {
+      setError("각 휴가 일수는 0일 이상 365일 이하, 0.5일 단위로 입력해 주세요.");
+      return;
+    }
+    onSave([parsed[0] ?? 0, parsed[1] ?? 0, parsed[2] ?? 0]);
+  };
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section className="entry-modal" role="dialog" aria-modal="true" aria-labelledby="vacation-allocation-heading">
+        <div className="modal-heading">
+          <div><span className="eyebrow">VACATION SETTINGS</span><h2 id="vacation-allocation-heading">부여 일수 설정</h2></div>
+          <button className="icon-button" aria-label="닫기" onClick={onClose}><X size={18} /></button>
+        </div>
+        <form onSubmit={handleSubmit}>
+          <p className="form-help vacation-form-help">본인이 실제로 부여받은 일수를 입력해 주세요. 규정에 따른 자동 계산은 하지 않습니다.</p>
+          <div className="vacation-input-grid">
+            {vacationKinds.map(({ id, label }, index) => (
+              <label className="form-field" key={id}>
+                <span>{label} (일)</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="365"
+                  step="0.5"
+                  value={values[index] ?? "0"}
+                  onChange={(event) => setValues((current) => current.map((value, itemIndex) => itemIndex === index ? event.target.value : value))}
+                  required
+                />
+              </label>
+            ))}
+          </div>
+          {error ? <p className="form-error" role="alert">{error}</p> : null}
+          <div className="modal-actions">
+            <button className="button button-secondary" type="button" onClick={onClose}>취소</button>
+            <button className="button button-primary" type="submit">저장</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function VacationUsageModal({
+  remaining,
+  onClose,
+  onSave,
+}: {
+  remaining: [number, number, number];
+  onClose: () => void;
+  onSave: (kind: VacationKind, days: number, date: string, note: string) => void;
+}) {
+  const [kind, setKind] = useState<VacationKind>("annual");
+  const [days, setDays] = useState("1");
+  const [date, setDate] = useState(todayString());
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const kindIndex = vacationKinds.findIndex((item) => item.id === kind);
+  const availableDays = remaining[kindIndex] ?? 0;
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const parsedDays = Number(days);
+    if (!Number.isFinite(parsedDays) || parsedDays <= 0 || parsedDays > availableDays || parsedDays > 365 || parsedDays * 2 % 1 !== 0) {
+      setError(`사용 일수는 0.5일 단위로 입력해 주세요. ${kind}의 남은 일수는 ${formatVacationDays(availableDays)}일입니다.`);
+      return;
+    }
+    onSave(kind, parsedDays, date, note.trim());
+  };
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section className="entry-modal" role="dialog" aria-modal="true" aria-labelledby="vacation-usage-heading">
+        <div className="modal-heading">
+          <div><span className="eyebrow">VACATION HISTORY</span><h2 id="vacation-usage-heading">휴가 사용 기록</h2></div>
+          <button className="icon-button" aria-label="닫기" onClick={onClose}><X size={18} /></button>
+        </div>
+        <form onSubmit={handleSubmit}>
+          <label className="form-field">
+            <span>휴가 종류</span>
+            <select value={kind} onChange={(event) => {
+              const nextKind = vacationKinds.find((item) => item.id === event.target.value);
+              if (nextKind) setKind(nextKind.id);
+              setError("");
+            }}>
+              {vacationKinds.map((item, index) => (
+                <option key={item.id} value={item.id}>{item.label} · 남은 {formatVacationDays(remaining[index] ?? 0)}일</option>
+              ))}
+            </select>
+          </label>
+          <div className="form-row">
+            <label className="form-field">
+              <span>사용 일수</span>
+              <input type="number" min="0.5" max={availableDays} step="0.5" value={days} onChange={(event) => setDays(event.target.value)} required />
+            </label>
+            <label className="form-field">
+              <span>사용 날짜</span>
+              <input type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
+            </label>
+          </div>
+          <label className="form-field">
+            <span>메모 <small>선택</small></span>
+            <input maxLength={200} placeholder="간단한 메모" value={note} onChange={(event) => setNote(event.target.value)} />
+          </label>
+          {error ? <p className="form-error" role="alert">{error}</p> : null}
+          <div className="modal-actions">
+            <button className="button button-secondary" type="button" onClick={onClose}>취소</button>
+            <button className="button button-primary" type="submit">기록 저장</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
 function AssetsPage({
   items,
+  settings,
   onAdd,
   onDelete,
+  onSaveSettings,
 }: {
   items: AssetItem[];
+  settings: VirtualFinanceSettings | null;
   onAdd: () => void;
   onDelete: (id: string) => void;
+  onSaveSettings: (settings: VirtualFinanceSettings | null) => void;
 }) {
   const [filter, setFilter] = useState<"all" | AssetItem["kind"]>("all");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const month = todayString().slice(0, 7);
   const monthlyItems = items.filter((item) => item.date.startsWith(month));
   const income = monthlyItems.filter((item) => item.kind === "income").reduce((sum, item) => sum + item.amount, 0);
   const expense = monthlyItems.filter((item) => item.kind === "expense").reduce((sum, item) => sum + item.amount, 0);
-  const filtered = items
-    .filter((item) => filter === "all" || item.kind === filter)
-    .sort((a, b) => b.date.localeCompare(a.date));
+  const virtual = settings ? calculateVirtualFinance(settings, items, todayString()) : null;
+  const filtered = virtual
+    ? virtual.transactions.filter((item) => filter === "all" || item.kind === filter)
+    : items
+        .filter((item) => filter === "all" || item.kind === filter)
+        .sort((a, b) => b.date.localeCompare(a.date));
 
   return (
     <>
       <PageHeading
         eyebrow="PERSONAL FINANCE"
         title="자산 관리"
-        description="수입과 지출을 기록하고 이번 달의 흐름을 살펴봐요."
-        action={<button className="button button-primary" onClick={onAdd}><Plus size={17} /> 내역 추가</button>}
+        description={settings ? "가상 월급과 적금 납입 흐름을 확인해요." : "수입과 지출을 기록하고 이번 달의 흐름을 살펴봐요."}
+        action={
+          <div className="asset-heading-actions">
+            <button className="button button-secondary" onClick={() => setSettingsOpen(true)}>
+              <Pencil size={15} /> {settings ? "월급·적금 설정" : "가상 통장 만들기"}
+            </button>
+            <button className="button button-primary" onClick={onAdd}><Plus size={17} /> 내역 추가</button>
+          </div>
+        }
       />
       <div className="asset-summary-grid">
-        <div className="asset-summary income-summary"><span>이번 달 수입</span><strong>{formatWon(income)}</strong></div>
-        <div className="asset-summary expense-summary"><span>이번 달 지출</span><strong>{formatWon(expense)}</strong></div>
-        <div className="asset-summary balance-summary"><span>이번 달 잔액</span><strong>{formatWon(income - expense)}</strong></div>
+        {virtual && settings ? (
+          <>
+            <div className="asset-summary income-summary"><span>이번 달 가상 수입</span><strong>{formatWon(virtual.monthlyIncome)}</strong></div>
+            <div className="asset-summary expense-summary"><span>이번 달 지출</span><strong>{formatWon(virtual.monthlyExpense)}</strong></div>
+            <div className="asset-summary balance-summary"><span>가상 통장 잔액</span><strong>{formatWon(virtual.checkingBalance)}</strong></div>
+          </>
+        ) : (
+          <>
+            <div className="asset-summary income-summary"><span>이번 달 수입</span><strong>{formatWon(income)}</strong></div>
+            <div className="asset-summary expense-summary"><span>이번 달 지출</span><strong>{formatWon(expense)}</strong></div>
+            <div className="asset-summary balance-summary"><span>이번 달 잔액</span><strong>{formatWon(income - expense)}</strong></div>
+          </>
+        )}
       </div>
+      {virtual && settings ? (
+        <>
+          <div className="virtual-savings-heading">
+            <div><span className="eyebrow">VIRTUAL SAVINGS</span><h2>장병내일준비적금 시뮬레이션</h2></div>
+            <span>가상 총 자산 {formatWon(virtual.totalBalance)}</span>
+          </div>
+          <div className="virtual-savings-grid">
+            {settings.savingsAmounts.map((amount, index) => (
+              <div className="virtual-savings-card panel" key={index}>
+                <span className="virtual-savings-icon"><Wallet size={17} /></span>
+                <div><span>적금 통장 {index + 1}</span><small>매월 {formatWon(amount)} 납입</small></div>
+                <strong>{formatWon(virtual.savingsBalances[index])}</strong>
+              </div>
+            ))}
+          </div>
+          <div className="virtual-finance-caption">
+            매월 {settings.payday}일에 월급 {formatWon(settings.monthlySalary)}에서 적금 {formatWon(settings.savingsAmounts[0] + settings.savingsAmounts[1])}을 가상 이체합니다.
+            {settings.startMonth}부터 계산하며 시작 잔액은 {formatWon(settings.openingBalance)}입니다.
+          </div>
+        </>
+      ) : null}
+      {settingsOpen ? (
+        <VirtualFinanceSettingsForm
+          settings={settings}
+          onClose={() => setSettingsOpen(false)}
+          onSave={(nextSettings) => {
+            onSaveSettings(nextSettings);
+            setSettingsOpen(false);
+          }}
+        />
+      ) : null}
       <section className="panel full-panel">
         <div className="list-toolbar">
           <div className="filter-tabs">
@@ -1208,11 +1795,17 @@ function AssetsPage({
               <div className="record-row" key={item.id}>
                 <span className={`asset-kind-icon ${item.kind}`}>{item.kind === "income" ? "＋" : "－"}</span>
                 <div className="record-info">
-                  <strong>{item.category}</strong>
+                  <strong>
+                    {item.category}
+                    {"virtual" in item && item.virtual ? <small className="virtual-record-tag">자동</small> : null}
+                    {"outsideSimulation" in item && item.outsideSimulation ? <small className="virtual-record-tag">계산 제외</small> : null}
+                  </strong>
                   <span>{formatDate(item.date)}{item.note ? ` · ${item.note}` : ""}</span>
                 </div>
                 <strong className={`asset-amount ${item.kind}`}>{item.kind === "income" ? "+" : "−"}{formatWon(item.amount)}</strong>
-                <button className="row-delete" aria-label="내역 삭제" onClick={() => onDelete(item.id)}><Trash2 size={15} /></button>
+                {!("virtual" in item && item.virtual) ? (
+                  <button className="row-delete" aria-label="내역 삭제" onClick={() => onDelete(item.id)}><Trash2 size={15} /></button>
+                ) : null}
               </div>
             ))}
           </div>
@@ -1225,53 +1818,116 @@ function AssetsPage({
           />
         )}
       </section>
-      <div className="inline-tip"><LockKeyhole size={16} /> 금융 계정이나 카드 정보를 입력하지 마세요. 직접 기록한 금액만 저장합니다.</div>
+      <div className="inline-tip">
+        <LockKeyhole size={16} />
+        {settings
+          ? "가상 급여와 적금 내역은 앱을 열 때 계산되며 실제 돈은 움직이지 않습니다. 실제 상품 가입·납입 한도는 은행 안내를 확인하세요."
+          : "금융 계정이나 카드 정보를 입력하지 마세요. 가상 통장을 만들면 실제 돈 없이 월급과 적금을 시뮬레이션합니다."}
+      </div>
     </>
   );
 }
 
-function DiaryPage({
-  entries,
-  onAdd,
-  onDelete,
+function VirtualFinanceSettingsForm({
+  settings,
+  onClose,
+  onSave,
 }: {
-  entries: DiaryEntry[];
-  onAdd: () => void;
-  onDelete: (id: string) => void;
+  settings: VirtualFinanceSettings | null;
+  onClose: () => void;
+  onSave: (settings: VirtualFinanceSettings | null) => void;
 }) {
-  const sortedEntries = [...entries].sort((a, b) => b.date.localeCompare(a.date));
+  const [monthlySalary, setMonthlySalary] = useState(settings ? String(settings.monthlySalary) : "");
+  const [payday, setPayday] = useState(settings ? String(settings.payday) : "10");
+  const [startMonth, setStartMonth] = useState(settings?.startMonth ?? todayString().slice(0, 7));
+  const [openingBalance, setOpeningBalance] = useState(settings ? String(settings.openingBalance) : "0");
+  const [savingOne, setSavingOne] = useState(settings ? String(settings.savingsAmounts[0]) : "");
+  const [savingTwo, setSavingTwo] = useState(settings ? String(settings.savingsAmounts[1]) : "");
+  const [error, setError] = useState("");
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const salaryValue = Number(monthlySalary);
+    const paydayValue = Number(payday);
+    const openingBalanceValue = Number(openingBalance);
+    const firstSaving = Number(savingOne || 0);
+    const secondSaving = Number(savingTwo || 0);
+    const totalSavings = firstSaving + secondSaving;
+
+    if (!Number.isSafeInteger(salaryValue) || salaryValue < 1 || salaryValue > 10_000_000) {
+      setError("월급은 1원 이상 1,000만 원 이하의 정수로 입력해 주세요.");
+      return;
+    }
+    if (!Number.isInteger(paydayValue) || paydayValue < 1 || paydayValue > 28) {
+      setError("월급일은 1일부터 28일 사이로 입력해 주세요.");
+      return;
+    }
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(startMonth) || startMonth < "2000-01") {
+      setError("시뮬레이션 시작 월을 확인해 주세요.");
+      return;
+    }
+    if (!Number.isSafeInteger(openingBalanceValue) || openingBalanceValue < 0 || openingBalanceValue > 1_000_000_000) {
+      setError("시작 잔액은 0원 이상 10억 원 이하의 정수로 입력해 주세요.");
+      return;
+    }
+    if (
+      !Number.isSafeInteger(firstSaving) ||
+      !Number.isSafeInteger(secondSaving) ||
+      firstSaving < 0 ||
+      secondSaving < 0 ||
+      firstSaving > 300_000 ||
+      secondSaving > 300_000 ||
+      totalSavings > 550_000
+    ) {
+      setError("적금은 계좌별 월 30만 원 이하, 두 계좌 합산 월 55만 원 이하로 설정해 주세요.");
+      return;
+    }
+    if (totalSavings > salaryValue) {
+      setError("적금 납입액 합계가 월급을 넘을 수 없습니다.");
+      return;
+    }
+
+    onSave({
+      monthlySalary: salaryValue,
+      payday: paydayValue,
+      startMonth,
+      openingBalance: openingBalanceValue,
+      savingsAmounts: [firstSaving, secondSaving],
+    });
+  };
+
   return (
-    <>
-      <PageHeading
-        eyebrow="MY JOURNEY"
-        title="나의 기록"
-        description="하루의 생각과 작은 변화를 나만의 일기로 남겨요."
-        action={<button className="button button-primary" onClick={onAdd}><PenLine size={16} /> 일기 쓰기</button>}
-      />
-      {sortedEntries.length ? (
-        <div className="diary-list">
-          {sortedEntries.map((entry) => (
-            <article className="panel diary-card" key={entry.id}>
-              <div className="diary-card-top">
-                <span className="service-chip">{entry.mood || "오늘의 기록"}</span>
-                <span>{formatDate(entry.date, { year: "numeric", month: "long", day: "numeric", weekday: "long" })}</span>
-                <button className="row-delete" aria-label="일기 삭제" onClick={() => onDelete(entry.id)}><Trash2 size={15} /></button>
-              </div>
-              <h2>{entry.title}</h2>
-              <p>{entry.content}</p>
-            </article>
-          ))}
+    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section className="entry-modal virtual-finance-modal" role="dialog" aria-modal="true" aria-labelledby="virtual-finance-heading">
+        <div className="modal-heading">
+          <div><span className="eyebrow">VIRTUAL ACCOUNT</span><h2 id="virtual-finance-heading">월급·적금 설정</h2></div>
+          <button className="icon-button" aria-label="닫기" onClick={onClose}><X size={18} /></button>
         </div>
-      ) : (
-        <section className="panel service-empty">
-          <span className="empty-icon"><FolderHeart size={21} /></span>
-          <h2>첫 번째 기록을 남겨볼까요?</h2>
-          <p>오늘 기억하고 싶은 일이나 스스로에게 해주고 싶은 말을 적어 보세요.</p>
-          <button className="button button-primary" onClick={onAdd}><PenLine size={16} /> 일기 쓰기</button>
-        </section>
-      )}
-      <div className="inline-tip"><LockKeyhole size={16} /> 개인적인 기록은 앱 비밀번호로 보호됩니다. 민감한 군사 정보는 적지 마세요.</div>
-    </>
+        <form onSubmit={handleSubmit}>
+          <div className="virtual-finance-notice"><LockKeyhole size={15} /> 실제 계좌와 연결되지 않는 가상 시뮬레이션입니다.</div>
+          <div className="form-row">
+            <div className="form-field"><span>월급</span><MoneyInput label="월급" value={monthlySalary} onChange={setMonthlySalary} min={1} max={10_000_000} placeholder="예: 60" /></div>
+            <label className="form-field"><span>매월 월급일</span><input type="number" min="1" max="28" step="1" value={payday} onChange={(event) => setPayday(event.target.value)} required /></label>
+          </div>
+          <div className="form-row">
+            <label className="form-field"><span>시뮬레이션 시작 월</span><input type="month" min="2000-01" value={startMonth} onChange={(event) => setStartMonth(event.target.value)} required /></label>
+            <div className="form-field"><span>가상 통장 시작 잔액</span><MoneyInput label="가상 통장 시작 잔액" value={openingBalance} onChange={setOpeningBalance} min={0} max={1_000_000_000} placeholder="예: 0" /></div>
+          </div>
+          <div className="virtual-savings-inputs">
+            <div className="form-field"><span>적금 통장 1 · 매월 납입</span><MoneyInput label="적금 통장 1 매월 납입액" value={savingOne} onChange={setSavingOne} min={0} max={300_000} placeholder="0" stepWon={1_000} required={false} /></div>
+            <div className="form-field"><span>적금 통장 2 · 매월 납입</span><MoneyInput label="적금 통장 2 매월 납입액" value={savingTwo} onChange={setSavingTwo} min={0} max={300_000} placeholder="0" stepWon={1_000} required={false} /></div>
+          </div>
+          <p className="form-help">설정한 월급일에 월급을 가상 입금하고, 두 적금 납입액을 가상 통장에서 적금별 잔액으로 옮겨 계산합니다. 월급일은 계산 편의를 위해 1~28일로 설정합니다.</p>
+          <p className="form-help">시뮬레이션 한도는 앞서 안내한 월 30만 원/계좌, 두 계좌 합산 월 55만 원을 적용합니다. 실제 가입 가능액과 정부 지원금·이자는 별도이며 은행의 최신 상품 안내를 확인해 주세요.</p>
+          {error ? <p className="form-error" role="alert">{error}</p> : null}
+          <div className="modal-actions">
+            {settings ? <button className="button button-secondary" type="button" onClick={() => onSave(null)}>가상 통장 해제</button> : null}
+            <button className="button button-secondary" type="button" onClick={onClose}>취소</button>
+            <button className="button button-primary" type="submit">저장하고 계산</button>
+          </div>
+        </form>
+      </section>
+    </div>
   );
 }
 
@@ -1279,19 +1935,34 @@ function LoginPage({
   mode,
   error,
   onLogin,
+  onRegister,
 }: {
   mode: "login" | "setup";
   error: string;
-  onLogin: (password: string) => Promise<void>;
+  onLogin: (nickname: string, password: string) => Promise<void>;
+  onRegister: (
+    nickname: string,
+    password: string,
+    migrationSource: "none" | "browser" | "database",
+    legacyPassword: string,
+  ) => Promise<void>;
 }) {
+  const [registering, setRegistering] = useState(false);
+  const [nickname, setNickname] = useState("");
   const [password, setPassword] = useState("");
+  const [migrationSource, setMigrationSource] = useState<"none" | "browser" | "database">("none");
+  const [legacyPassword, setLegacyPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSubmitting(true);
-    await onLogin(password);
-    setSubmitting(false);
+    try {
+      if (registering) await onRegister(nickname, password, migrationSource, legacyPassword);
+      else await onLogin(nickname, password);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -1299,22 +1970,49 @@ function LoginPage({
       <section className="panel auth-card">
         <span className="brand-mark"><ShieldCheck size={22} /></span>
         <span className="eyebrow">MY MILITARY SECRETARY</span>
-        <h1>{mode === "login" ? "다시 오셨군요" : "MongoDB 연결 설정"}</h1>
+        <h1>{mode === "login" ? (registering ? "커뮤니티 가입" : "다시 오셨군요") : "MongoDB 연결 설정"}</h1>
         {mode === "login" ? (
           <form onSubmit={handleSubmit}>
-            <p>개인 데이터 보호를 위해 앱 비밀번호를 입력해 주세요.</p>
-            <label className="form-field"><span>앱 비밀번호</span><input autoFocus type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
+            <p>{registering ? "고유 닉네임으로 가입하면 게시글과 댓글을 나눌 수 있어요." : "닉네임과 비밀번호로 로그인해 주세요."}</p>
+            <label className="form-field">
+              <span>닉네임</span>
+              <input autoFocus autoComplete="username" maxLength={20} value={nickname} onChange={(event) => setNickname(event.target.value)} required />
+            </label>
+            <label className="form-field">
+              <span>비밀번호</span>
+              <input type="password" autoComplete={registering ? "new-password" : "current-password"} minLength={registering ? 10 : undefined} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} required />
+            </label>
+            {registering ? (
+              <>
+                <p className="auth-help">닉네임은 한글·영문·숫자·밑줄·하이픈으로 2~20자, 비밀번호는 10자 이상이어야 합니다. 비밀번호를 잊으면 복구할 이메일이 없습니다.</p>
+                <fieldset className="legacy-import">
+                  <legend>기존 개인 기록 가져오기</legend>
+                  <label><input type="radio" name="migration-source" checked={migrationSource === "none"} onChange={() => setMigrationSource("none")} /> 가져오지 않기</label>
+                  <label><input type="radio" name="migration-source" checked={migrationSource === "browser"} onChange={() => setMigrationSource("browser")} /> 이 브라우저에 저장된 기록</label>
+                  <label><input type="radio" name="migration-source" checked={migrationSource === "database"} onChange={() => setMigrationSource("database")} /> 기존 MongoDB에 저장된 기록</label>
+                  {migrationSource === "database" ? (
+                    <label className="form-field">
+                      <span>기존 앱 비밀번호</span>
+                      <input type="password" autoComplete="off" value={legacyPassword} onChange={(event) => setLegacyPassword(event.target.value)} required />
+                    </label>
+                  ) : null}
+                  <p>개인 기록은 새 계정으로 옮겨지며 커뮤니티에 공개되지 않습니다. 원본 데이터도 삭제되지 않습니다.</p>
+                </fieldset>
+              </>
+            ) : null}
             {error ? <p className="form-error" role="alert">{error}</p> : null}
-            <button className="button button-primary auth-submit" disabled={submitting}>{submitting ? "확인 중..." : "로그인"}</button>
+            <button className="button button-primary auth-submit" disabled={submitting}>{submitting ? "처리 중..." : registering ? "계정 만들기" : "로그인"}</button>
+            <button className="auth-switch" type="button" onClick={() => setRegistering((value) => !value)}>
+              {registering ? "이미 계정이 있나요? 로그인" : "처음 오셨나요? 계정 만들기"}
+            </button>
           </form>
         ) : (
           <>
             <p>MongoDB를 사용하려면 프로젝트 루트에 <code>.env.local</code>을 만들고 연결 정보를 설정한 다음 서버를 다시 시작하세요.</p>
             <pre className="env-example">{`MONGODB_URI=mongodb+srv://<계정>:<비밀번호>@<클러스터>/
 MONGODB_DB=military_secretary
-APP_PASSWORD=나만_아는_비밀번호
 SESSION_SECRET=32자_이상의_무작위_문자열`}</pre>
-            <p className="auth-help">설정 예시는 프로젝트의 <code>.env.example</code>에도 있습니다. 비밀값을 코드에 넣거나 공유 저장소에 올리지 마세요.</p>
+            <p className="auth-help">설정 예시는 프로젝트의 <code>.env.example</code>에도 있습니다. 기존 데이터를 가져올 때만 이전 앱 비밀번호가 필요합니다. 비밀값을 코드에 넣거나 공유 저장소에 올리지 마세요.</p>
           </>
         )}
       </section>
@@ -1355,6 +2053,7 @@ function EntryModal({
   const [content, setContent] = useState("");
   const [mood, setMood] = useState("보통");
   const [nickname, setNickname] = useState(profile.nickname);
+  const [serviceType, setServiceType] = useState(profile.serviceType);
   const [enlistmentDate, setEnlistmentDate] = useState(profile.enlistmentDate);
   const [dischargeDate, setDischargeDate] = useState(profile.dischargeDate);
   const [error, setError] = useState("");
@@ -1380,7 +2079,7 @@ function EntryModal({
     } else if (type === "service") {
       if (!enlistmentDate || !dischargeDate) return setError("입대일과 전역 예정일을 모두 입력해 주세요.");
       if (dischargeDate <= enlistmentDate) return setError("전역 예정일은 입대일 이후여야 해요.");
-      onProfile({ nickname: nickname.trim(), enlistmentDate, dischargeDate });
+      onProfile({ nickname: nickname.trim(), serviceType, enlistmentDate, dischargeDate });
     } else if (type === "asset") {
       const parsedAmount = Number(amount);
       if (!category.trim()) return setError("분류를 입력해 주세요.");
@@ -1437,10 +2136,38 @@ function EntryModal({
             <>
               <div className="profile-form-note"><LockKeyhole size={15} /> 복무 일정 계산에 필요한 정보만 저장합니다.</div>
               <label className="form-field"><span>닉네임 <small>선택</small></span><input autoFocus maxLength={20} placeholder="화면에 표시할 이름" value={nickname} onChange={(event) => setNickname(event.target.value)} /></label>
+              <label className="form-field">
+                <span>복무 유형</span>
+                <select
+                  value={serviceType}
+                  onChange={(event) => {
+                    if (!isServiceType(event.target.value)) return;
+                    setServiceType(event.target.value);
+                    setDischargeDate(calculateDischargeDate(enlistmentDate, event.target.value) ?? "");
+                  }}
+                >
+                  {SERVICE_TYPES.map((service) => (
+                    <option key={service.id} value={service.id}>{service.label} ({service.months}개월)</option>
+                  ))}
+                </select>
+              </label>
               <div className="form-row">
-                <label className="form-field"><span>입대일</span><input type="date" value={enlistmentDate} onChange={(event) => setEnlistmentDate(event.target.value)} required /></label>
+                <label className="form-field">
+                  <span>입대일</span>
+                  <input
+                    type="date"
+                    value={enlistmentDate}
+                    onChange={(event) => {
+                      const nextDate = event.target.value;
+                      setEnlistmentDate(nextDate);
+                      setDischargeDate(calculateDischargeDate(nextDate, serviceType) ?? "");
+                    }}
+                    required
+                  />
+                </label>
                 <label className="form-field"><span>전역 예정일</span><input type="date" value={dischargeDate} onChange={(event) => setDischargeDate(event.target.value)} required /></label>
               </div>
+              <p className="form-help">복무 유형과 입대일을 기준으로 자동 계산되며, 전역 예정일은 직접 수정할 수 있어요.</p>
               <p className="form-help">군사기밀, 부대 내부 정보, 작전·근무 관련 내용은 입력하지 마세요.</p>
             </>
           ) : null}
@@ -1452,7 +2179,7 @@ function EntryModal({
               </div>
               <div className="form-row">
                 <label className="form-field"><span>분류</span><input autoFocus maxLength={40} placeholder={assetKind === "income" ? "예: 월급, 용돈" : "예: 식비, 생필품"} value={category} onChange={(event) => setCategory(event.target.value)} required /></label>
-                <label className="form-field"><span>금액 (원)</span><input type="number" min="1" max="1000000000" step="1" placeholder="예: 10000" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
+                <div className="form-field"><span>금액</span><MoneyInput label="금액" value={amount} onChange={setAmount} min={1} max={1_000_000_000} placeholder="예: 1" /></div>
               </div>
               <label className="form-field"><span>날짜</span><input type="date" value={date} onChange={(event) => setDate(event.target.value)} required /></label>
               <label className="form-field"><span>메모 <small>선택</small></span><input maxLength={200} placeholder="간단한 메모" value={note} onChange={(event) => setNote(event.target.value)} /></label>

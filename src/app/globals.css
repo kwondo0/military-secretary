@@ -498,6 +498,9 @@ button:focus-visible, input:focus-visible {
 .form-field input { width: 100%; height: 41px; border: 1px solid #e3e9e0; border-radius: 8px; background: white; color: #354133; font-size: 11px; padding: 0 11px; }
 .form-field select, .form-field textarea { width: 100%; border: 1px solid #e3e9e0; border-radius: 8px; background: white; color: #354133; font-size: 11px; padding: 10px 11px; }
 .form-field select { height: 41px; padding-top: 0; padding-bottom: 0; }
+.money-input-control { display: flex; min-width: 0; gap: 7px; }
+.money-input-control input { flex: 1; min-width: 0; }
+.money-input-control select { flex: 0 0 76px; }
 .form-field textarea { min-height: 120px; resize: vertical; line-height: 1.7; }
 .form-field input::placeholder { color: #bbc1b8; }
 .form-field input:focus, .form-field select:focus, .form-field textarea:focus { border-color: #8eae8e; outline: 2px solid #e7f0e5; }
@@ -511,6 +514,7 @@ button:focus-visible, input:focus-visible {
 .mobile-nav { display: none; }
 
 .asset-summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 13px; margin-bottom: 15px; }
+.asset-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .asset-summary { display: flex; min-width: 0; min-height: 91px; flex-direction: column; justify-content: center; gap: 9px; border: 1px solid #edf0eb; border-radius: 12px; background: white; padding: 14px 17px; }
 .asset-summary > span { color: #858e82; font-size: 10px; }
 .asset-summary > strong { overflow: hidden; color: #344034; font-size: clamp(14px, 2vw, 18px); text-overflow: ellipsis; white-space: nowrap; }
@@ -521,12 +525,99 @@ button:focus-visible, input:focus-visible {
 .asset-kind-icon.income { background: #edf6ed; color: #5a8b61; }
 .asset-kind-icon.expense { background: #fff1ed; color: #c17a64; }
 .asset-amount { font-size: 11px; white-space: nowrap; }
-.diary-list { display: grid; gap: 12px; }
-.diary-card { padding: 20px 22px; }
-.diary-card-top { display: flex; align-items: center; gap: 10px; color: #929a8f; font-size: 10px; }
-.diary-card-top .service-chip { margin-right: auto; }
-.diary-card h2 { margin: 15px 0 8px; color: #344034; font-size: 16px; }
-.diary-card > p { margin: 0; color: #737d70; font-size: 12px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.virtual-savings-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 20px 0 11px; }
+.virtual-savings-heading h2 { margin: 5px 0 0; color: #344034; font-size: 14px; }
+.virtual-savings-heading > span { color: #71836e; font-size: 10px; font-weight: 700; }
+.virtual-savings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 9px; }
+.virtual-savings-card { display: flex; min-width: 0; align-items: center; gap: 10px; padding: 14px; }
+.virtual-savings-icon { display: grid; width: 35px; height: 35px; flex: 0 0 35px; place-items: center; border-radius: 10px; background: #edf5ed; color: var(--green); }
+.virtual-savings-card > div { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 5px; }
+.virtual-savings-card > div span { color: #596653; font-size: 10px; font-weight: 700; }
+.virtual-savings-card > div small { color: #98a091; font-size: 8px; }
+.virtual-savings-card > strong { color: var(--green-dark); font-size: 12px; white-space: nowrap; }
+.virtual-finance-caption { margin: 0 0 16px; color: #929a8f; font-size: 9px; line-height: 1.7; }
+.virtual-record-tag { display: inline-flex; vertical-align: 1px; margin-left: 6px; border-radius: 4px; background: #eff5ed; color: #628365; font-size: 8px; font-weight: 600; padding: 3px 5px; }
+.virtual-finance-modal { max-height: min(90vh, 780px); overflow-y: auto; }
+.virtual-finance-notice { display: flex; align-items: center; gap: 7px; margin: -4px 0 17px; border-radius: 7px; background: #f2f7f0; color: #5a7657; font-size: 9px; padding: 9px 10px; }
+.virtual-savings-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.content-wrap .vacation-summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 13px; }
+.content-wrap .vacation-summary-grid > .vacation-summary-card { display: flex; min-width: 0; min-height: 91px; flex-direction: column; justify-content: center; gap: 9px; padding: 14px 17px; }
+.content-wrap .vacation-summary-card > span { color: #858e82; font-size: 10px; line-height: 1.5; }
+.content-wrap .vacation-summary-card > strong { color: var(--green-dark); font-size: 22px; line-height: 1.2; }
+.content-wrap .vacation-summary-card > strong small { margin-left: 4px; color: #899387; font-size: 10px; font-weight: 500; }
+.content-wrap .vacation-category-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.content-wrap .vacation-category-grid > .vacation-category-card { display: block; min-width: 0; padding: 15px; }
+.content-wrap .vacation-category-heading { display: flex; align-items: center; gap: 9px; color: #4a5947; font-size: 11px; line-height: 1.5; }
+.vacation-category-icon { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 9px; background: #edf5ed; color: var(--green); }
+.content-wrap .vacation-category-values { display: flex; justify-content: space-between; gap: 6px; margin-top: 15px; color: #929a8f; font-size: 9px; line-height: 1.5; }
+.content-wrap .vacation-category-values strong { margin-left: 3px; color: #596653; }
+.content-wrap .vacation-remaining { display: flex; align-items: baseline; justify-content: space-between; margin-top: 12px; border-top: 1px solid #eff1ed; padding-top: 11px; color: #7e897a; font-size: 9px; line-height: 1.5; }
+.content-wrap .vacation-remaining strong { color: var(--green-dark); font-size: 17px; }
+.vacation-overuse, .vacation-overuse-note { color: #ad6151; font-size: 9px; line-height: 1.6; }
+.vacation-overuse { margin: 8px 0 0; }
+.vacation-overuse-note { margin: -3px 0 12px; }
+.vacation-history .selected-day-heading { margin-top: 17px; }
+.vacation-record-row { gap: 12px; }
+.vacation-usage-kind { flex: 0 0 auto; border-radius: 6px; background: #eff5ed; color: #638264; font-size: 8px; padding: 6px 7px; }
+.vacation-usage-days { color: #b66c58; font-size: 11px; white-space: nowrap; }
+.vacation-input-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.vacation-form-help { margin-top: -5px; }
+.community-welcome { display: flex; align-items: center; gap: 13px; margin: -4px 0 15px; border: 1px solid #e6eee3; border-radius: 12px; background: linear-gradient(110deg, #f3f8f1, #fff); padding: 15px 18px; }
+.community-welcome-icon { display: grid; width: 39px; height: 39px; flex: 0 0 39px; place-items: center; border-radius: 12px; background: #e6f0e3; color: var(--green); }
+.community-welcome strong { color: #425842; font-size: 11px; }
+.community-welcome p { margin: 5px 0 0; color: #8d9789; font-size: 10px; line-height: 1.6; }
+.community-error { margin: 0 0 13px; border: 1px solid #f0d7d1; border-radius: 8px; background: #fff6f3; color: #a15141; font-size: 10px; padding: 10px 12px; }
+.community-composer { margin-bottom: 15px; padding: 20px 22px 16px; }
+.community-composer-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 17px; }
+.community-composer-heading h2 { margin: 5px 0 0; color: #344034; font-size: 16px; }
+.community-form-row { display: flex; gap: 12px; }
+.community-form-row .form-field:first-child { flex: 0 0 145px; }
+.community-title-field { flex: 1; }
+.community-composer .form-field textarea { min-height: 130px; }
+.community-composer-footer { display: flex; align-items: center; justify-content: space-between; color: #9aa397; font-size: 9px; }
+.community-feed { overflow: hidden; padding: 0 22px 8px; }
+.community-toolbar { display: flex; min-height: 59px; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #edf0eb; }
+.community-toolbar .filter-tabs { overflow-x: auto; }
+.community-toolbar .filter-tabs button { white-space: nowrap; }
+.community-refresh { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; border: 0; background: transparent; color: #8b9488; cursor: pointer; font-size: 9px; padding: 7px 0 7px 7px; }
+.community-refresh:disabled { cursor: wait; opacity: .6; }
+.community-post { border-bottom: 1px solid #eff2ed; padding: 20px 1px 17px; }
+.community-post:last-child { border-bottom: 0; }
+.community-post-top { display: flex; min-height: 23px; align-items: center; gap: 9px; color: #9ba397; font-size: 9px; }
+.community-category { border-radius: 99px; background: #edf5ec; color: #527656; font-size: 9px; font-weight: 700; padding: 4px 8px; }
+.community-post-top .row-delete { margin-left: auto; }
+.community-post h2 { margin: 11px 0 7px; color: #364235; font-size: 15px; letter-spacing: -.3px; }
+.community-post-content { margin: 0; color: #687365; font-size: 11px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.community-post-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 15px; }
+.community-author { display: inline-flex; align-items: center; gap: 7px; color: #788273; font-size: 9px; }
+.community-author .avatar { width: 24px; height: 24px; font-size: 10px; }
+.community-comment-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; background: transparent; color: #7d8979; cursor: pointer; font-size: 10px; padding: 6px 8px; }
+.community-comment-toggle:hover { background: #f3f7f1; color: var(--green-dark); }
+.community-comments { margin: 14px 0 0 8px; border-left: 2px solid #edf2eb; padding: 2px 0 0 14px; }
+.community-comment { display: flex; align-items: flex-start; gap: 8px; padding: 9px 0; }
+.community-comment-body { min-width: 0; flex: 1; }
+.community-comment-body strong { color: #596653; font-size: 9px; }
+.community-comment-body p { margin: 4px 0; color: #737d70; font-size: 10px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.community-comment-body time { color: #a0a79d; font-size: 8px; }
+.community-comment .row-delete { margin-top: -3px; }
+.community-comment-state { margin: 5px 0 12px; color: #9aa397; font-size: 9px; }
+.community-reply-form { display: flex; gap: 7px; margin: 8px 0 7px; }
+.community-reply-form input { min-width: 0; height: 36px; flex: 1; border: 1px solid #e5eae2; border-radius: 7px; background: white; font-size: 10px; padding: 0 10px; }
+.community-reply-form .button { min-height: 36px; font-size: 9px; padding: 0 10px; }
+.community-state { display: flex; min-height: 285px; flex-direction: column; align-items: center; justify-content: center; padding: 25px; text-align: center; }
+.community-state .empty-icon { display: grid; width: 43px; height: 43px; place-items: center; border-radius: 13px; background: #eff5ed; color: #6d916d; }
+.community-state h2 { margin: 13px 0 5px; color: #354235; font-size: 15px; }
+.community-state p { margin: 0 0 15px; color: #929b8e; font-size: 10px; line-height: 1.7; }
+.community-state .button { margin-top: 2px; }
+.community-safety { line-height: 1.6; }
+.legacy-import { display: grid; gap: 9px; margin: 13px 0 15px; border: 1px solid #e9eee7; border-radius: 8px; background: #fafcf9; padding: 10px 12px; }
+.legacy-import legend { color: #63725f; font-size: 10px; font-weight: 700; padding: 0 3px; }
+.legacy-import > label:not(.form-field) { display: flex; align-items: center; gap: 7px; color: #6f7a6b; font-size: 10px; }
+.legacy-import input[type="radio"] { accent-color: var(--green); }
+.legacy-import p { margin: 0; }
+.legacy-import .form-field { margin: 2px 0; }
+.auth-switch { display: block; width: 100%; margin-top: 13px; border: 0; background: transparent; color: var(--green-dark); cursor: pointer; font-size: 10px; padding: 8px; }
+.auth-switch:hover { text-decoration: underline; }
 .auth-card code { color: var(--green-dark); font-size: 10px; font-weight: 700; }
 .auth-page { display: grid; min-height: 100vh; place-items: center; padding: 24px; }
 .auth-card { width: min(100%, 430px); padding: 30px; }
@@ -612,7 +703,7 @@ button:focus-visible, input:focus-visible {
     z-index: 10;
     display: grid;
     height: 62px;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
     border-top: 1px solid #e9ede7;
     background: #fffffff5;
     padding: 5px 7px max(5px, env(safe-area-inset-bottom));
@@ -662,12 +753,56 @@ button:focus-visible, input:focus-visible {
   .form-row { gap: 8px; }
   .form-row .form-field input { padding: 0 6px; font-size: 10px; }
   .asset-summary-grid { gap: 7px; }
+  .asset-heading-actions { gap: 5px; }
+  .asset-heading-actions .button { min-height: 34px; gap: 4px; font-size: 8px; padding: 0 7px; }
   .asset-summary { min-height: 76px; gap: 6px; padding: 10px 8px; }
   .asset-summary > span { font-size: 8px; }
   .asset-summary > strong { font-size: 11px; }
   .asset-amount { font-size: 9px; }
-  .diary-card { padding: 16px 13px; }
-  .diary-card-top { gap: 5px; font-size: 8px; }
+  .virtual-savings-grid { gap: 7px; }
+  .content-wrap .vacation-summary-grid, .content-wrap .vacation-category-grid { gap: 7px; }
+  .content-wrap .vacation-summary-grid > .vacation-summary-card { min-height: 76px; gap: 6px; padding: 10px 8px; }
+  .content-wrap .vacation-summary-card > span { font-size: 8px; }
+  .content-wrap .vacation-summary-card > strong { font-size: 17px; }
+  .content-wrap .vacation-category-grid > .vacation-category-card { padding: 10px 8px; }
+  .content-wrap .vacation-category-heading { gap: 6px; font-size: 9px; }
+  .vacation-category-icon { width: 27px; height: 27px; }
+  .vacation-category-icon svg { width: 14px; }
+  .content-wrap .vacation-category-values { flex-direction: column; gap: 5px; font-size: 8px; }
+  .content-wrap .vacation-category-values strong { font-size: 8px; }
+  .content-wrap .vacation-remaining { font-size: 8px; }
+  .content-wrap .vacation-remaining strong { font-size: 14px; }
+  .vacation-usage-kind { font-size: 7px; padding: 5px; }
+  .vacation-input-grid { gap: 0 8px; }
+  .virtual-savings-card { flex-wrap: wrap; gap: 7px; padding: 10px 8px; }
+  .virtual-savings-icon { width: 28px; height: 28px; flex-basis: 28px; border-radius: 8px; }
+  .virtual-savings-icon svg { width: 14px; }
+  .virtual-savings-card > div span { font-size: 8px; }
+  .virtual-savings-card > div small { font-size: 7px; }
+  .virtual-savings-card > strong { width: 100%; padding-left: 35px; font-size: 10px; }
+  .virtual-savings-heading h2 { font-size: 11px; }
+  .virtual-savings-heading > span { font-size: 8px; text-align: right; }
+  .virtual-savings-inputs { gap: 8px; }
+  .community-heading { align-items: center; gap: 8px; }
+  .community-heading .button { flex: 0 0 auto; }
+  .community-welcome { align-items: flex-start; gap: 9px; padding: 12px 11px; }
+  .community-welcome-icon { width: 32px; height: 32px; flex-basis: 32px; border-radius: 10px; }
+  .community-welcome-icon svg { width: 17px; }
+  .community-welcome strong { font-size: 9px; }
+  .community-welcome p { font-size: 8px; }
+  .community-composer { padding: 15px 13px 12px; }
+  .community-form-row { display: block; }
+  .community-form-row .form-field:first-child { width: 100%; }
+  .community-feed { padding: 0 13px 6px; }
+  .community-toolbar { min-height: 53px; gap: 5px; }
+  .community-toolbar .filter-tabs { gap: 1px; }
+  .community-toolbar .filter-tabs button { font-size: 8px; padding: 7px 6px; }
+  .community-refresh { gap: 4px; font-size: 8px; }
+  .community-post { padding: 16px 1px 14px; }
+  .community-post h2 { font-size: 13px; }
+  .community-post-content { font-size: 10px; }
+  .community-comments { margin-left: 4px; padding-left: 10px; }
+  .community-state { min-height: 240px; padding: 19px 13px; }
   .auth-card { padding: 22px 17px; }
   .form-field select, .form-field textarea { font-size: 11px; }
 }
